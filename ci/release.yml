@@ -1,0 +1,59 @@
+name: Release
+
+# Push a tag like v1.0.1 to build the Windows installer and publish a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Fetch yt-dlp, FFmpeg and QuickJS
+        shell: pwsh
+        run: ./scripts/fetch-binaries.ps1
+
+      - name: Build and publish
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Keepsy ${{ github.ref_name }}
+          releaseBody: |
+            **Download:** `Keepsy-Setup.exe` below.
+
+            If Windows shows "Windows protected your PC", click **More info → Run anyway**.
+          releaseDraft: false
+          includeUpdaterJson: true
+
+      - name: Add a stable-named installer (Keepsy-Setup.exe)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $exe = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Copy-Item $exe.FullName Keepsy-Setup.exe
+          gh release upload "${{ github.ref_name }}" Keepsy-Setup.exe --clobber
