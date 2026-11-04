@@ -62,7 +62,12 @@ npm run tauri build    # make the installer (src-tauri/target/release/bundle/nsi
 2. Commit, then tag and push: `git tag v1.0.1 && git push origin v1.0.1`
 3. GitHub Actions builds the installer, signs the update and publishes the release
 
-The workflow needs the repository secret `TAURI_SIGNING_PRIVATE_KEY` (the updater key).
+One-time setup for automatic releases: move `ci/release.yml` to `.github/workflows/release.yml`
+and add the repository secret `TAURI_SIGNING_PRIVATE_KEY` (the contents of the updater private key).
+Without it, build locally with `npm run tauri build` and upload the files from
+`src-tauri/target/release/bundle/nsis` plus a `latest.json` to a new release.
+
+The updater private key is never committed. Losing it means existing installs can't verify new updates.
 
 ## How it works
 
