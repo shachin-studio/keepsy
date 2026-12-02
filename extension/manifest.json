@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "Keepsy - Video Downloader",
+  "short_name": "Keepsy",
+  "version": "2.0.0",
+  "description": "Download videos playing in your browser with the Keepsy app. Adds a download button to videos on most sites.",
+  "author": "Shachin Studio",
+  "homepage_url": "https://shachin-studio.github.io/keepsy/",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1jOfzBkB5GnlzsjlZW50aPo4RIUZ+ChIKLYWR3KU1Fkq5BgekCZ9v1xxcBQADdXgH1T7czu3VovnPpmUe9fFOtbJsRM3I/wZToiZq+ocAbTCj038E3baUZIUanZWzQYIBx8PiBoOyEIDZ9TkYso1qlPbHlegHuYHVTBZ4AK+47NFzMEgorVrzZ6NkILOdeDnwqwmBb7w8+9OCcRvGfBSmXveHM8Is1jl7/i1VAJZcf/tY3ni3hQ7oRlJbBYOcD3HwvDT3DvC9tJjs5L8QfnbJtffFQFT4d+Qd5IxXU5x9v3TUUeaKuKvI60wveIPDBNAvMD1wV8A5SNgrWN3hyavpwIDAQAB",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Keepsy",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["webRequest", "nativeMessaging", "storage", "contextMenus", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "exclude_matches": [
+        "*://*.youtube.com/*",
+        "*://youtube.com/*",
+        "*://youtu.be/*",
+        "*://*.youtube-nocookie.com/*"
+      ],
+      "js": ["content.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

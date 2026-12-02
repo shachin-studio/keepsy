@@ -42,6 +42,21 @@ export interface DownloadRequest {
   audioFormat: "mp3" | "m4a" | null;
   outDir: string;
   playlist: boolean;
+  headers?: Record<string, string> | null;
+  title?: string | null;
+}
+
+/** A video the "Keepsy for Chrome" extension sent to the app. */
+export interface ExternalRequest {
+  pageUrl?: string;
+  pageTitle?: string;
+  /** The iframe the video plays in, when it isn't the page itself */
+  frameUrl?: string;
+  mediaUrl?: string;
+  mediaType?: "hls" | "dash" | "file";
+  /** The user picked this exact video, so try it before the page */
+  preferMedia?: boolean;
+  headers?: Record<string, string>;
 }
 
 export type JobStatus =
@@ -70,7 +85,11 @@ export interface ProgressEvent {
 }
 
 export const api = {
-  fetchInfo: (url: string) => invoke<MediaInfo>("fetch_info", { url }),
+  fetchInfo: (url: string, headers?: Record<string, string> | null) =>
+    invoke<MediaInfo>("fetch_info", { url, headers: headers ?? null }),
+  takePendingExternal: () => invoke<ExternalRequest | null>("take_pending_external"),
+  onExternal: (cb: (r: ExternalRequest) => void): Promise<UnlistenFn> =>
+    listen<ExternalRequest>("keepsy://external", (e) => cb(e.payload)),
   startDownload: (req: DownloadRequest) => invoke<void>("start_download", { req }),
   cancelDownload: (id: string) => invoke<void>("cancel_download", { id }),
   engineVersion: () => invoke<string>("engine_version"),

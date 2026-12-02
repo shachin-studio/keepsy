@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ClipboardPaste, Link2, CircleAlert, LoaderCircle } from "lucide-react";
-import type { MediaInfo } from "../lib/api";
+import type { ExternalRequest, MediaInfo } from "../lib/api";
 import { looksLikeUrl } from "../lib/format";
-import type { Job, Settings } from "../types";
+import type { Job, Settings, SourceContext } from "../types";
 import { isActive } from "../types";
 import { PreviewCard, PreviewSkeleton, type DownloadChoice } from "../components/PreviewCard";
 import { JobCard } from "../components/JobCard";
@@ -13,9 +13,11 @@ interface Props {
   jobs: Job[];
   clipboardUrl: string | null;
   onDismissClipboard: () => void;
-  fetchInfo: (url: string) => Promise<MediaInfo>;
+  fetchInfo: (url: string, headers?: Record<string, string> | null) => Promise<MediaInfo>;
   onPickFolder: () => Promise<string | null>;
-  onDownload: (url: string, info: MediaInfo, c: DownloadChoice) => void;
+  onDownload: (ctx: SourceContext, info: MediaInfo, c: DownloadChoice) => void;
+  /** A video sent by the browser extension; `n` changes for every new request. */
+  external?: { req: ExternalRequest; n: number } | null;
   onCancel: (id: string) => void;
   onRetry: (id: string) => void;
   onRemove: (id: string) => void;
@@ -33,6 +35,8 @@ export function HomeView(p: Props) {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<MediaInfo | null>(null);
   const [infoUrl, setInfoUrl] = useState("");
+  const [ctx, setCtx] = useState<SourceContext | null>(null);
+  const [fromBrowser, setFromBrowser] = useState(false);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const reqRef = useRef(0);
@@ -40,6 +44,53 @@ export function HomeView(p: Props) {
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
+
+  // A video sent from the browser extension: try the page first (best quality, real title),
+  // then fall back to the video file the extension saw on the page.
+  useEffect(() => {
+    if (!p.external) return;
+    const r = p.external.req;
+    const page = r.pageUrl && looksLikeUrl(r.pageUrl) ? r.pageUrl : null;
+    const media = r.mediaUrl && looksLikeUrl(r.mediaUrl) ? r.mediaUrl : null;
+    const first = page ?? media;
+    if (!first) return;
+    setUrl(first);
+    setError(null);
+    setInfo(null);
+    setLoading(true);
+    setFromBrowser(true);
+    const req = ++reqRef.current;
+    (async () => {
+      const attempts: SourceContext[] = [];
+      const mediaAttempt: SourceContext | null = media
+        ? { url: media, headers: r.headers ?? null, titleOverride: r.pageTitle ?? null, fromBrowser: true }
+        : null;
+      if (mediaAttempt && r.preferMedia) attempts.push(mediaAttempt);
+      if (page) attempts.push({ url: page, fromBrowser: true });
+      if (r.frameUrl && looksLikeUrl(r.frameUrl) && r.frameUrl !== page) attempts.push({ url: r.frameUrl, fromBrowser: true });
+      if (mediaAttempt && !r.preferMedia) attempts.push(mediaAttempt);
+      let lastErr = "";
+      for (const a of attempts) {
+        try {
+          const i = await p.fetchInfo(a.url, a.headers);
+          if (req !== reqRef.current) return;
+          // A direct file has no real title; use the page's.
+          const generic = i.site === "Generic" || i.site === "HTML5MediaEmbed" || !i.title;
+          const title = generic && r.pageTitle ? r.pageTitle : i.title;
+          setInfo({ ...i, title });
+          setInfoUrl(a.url);
+          setCtx({ ...a, titleOverride: generic && r.pageTitle ? r.pageTitle : null });
+          setLoading(false);
+          return;
+        } catch (e) {
+          lastErr = String(e);
+        }
+      }
+      if (req !== reqRef.current) return;
+      setError(lastErr || "Couldn't find a video to download on that page.");
+      setLoading(false);
+    })();
+  }, [p.external]);
 
   async function analyze(raw?: string) {
     const u = (raw ?? url).trim();
@@ -56,12 +107,14 @@ export function HomeView(p: Props) {
     setError(null);
     setInfo(null);
     setLoading(true);
+    setFromBrowser(false);
     const req = ++reqRef.current;
     try {
       const i = await p.fetchInfo(u);
       if (req !== reqRef.current) return;
       setInfo(i);
       setInfoUrl(u);
+      setCtx({ url: u });
     } catch (e) {
       if (req !== reqRef.current) return;
       setError(String(e));
@@ -197,6 +250,12 @@ export function HomeView(p: Props) {
         )}
 
         <div className="mt-6">
+          {fromBrowser && (loading || info) && (
+            <p className="fade-up mb-3 flex items-center gap-2 text-[12.5px] text-fg-3">
+              <span className="h-1.5 w-1.5 rounded-full bg-brand" />
+              Sent from your browser
+            </p>
+          )}
           {loading && <PreviewSkeleton />}
           {info && !loading && (
             <PreviewCard
@@ -206,7 +265,7 @@ export function HomeView(p: Props) {
               onPickFolder={p.onPickFolder}
               onClose={() => setInfo(null)}
               onDownload={(c) => {
-                p.onDownload(infoUrl, info, c);
+                p.onDownload(ctx ?? { url: infoUrl }, info, c);
                 setInfo(null);
                 setUrl("");
                 inputRef.current?.focus();

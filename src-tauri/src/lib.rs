@@ -5,6 +5,8 @@
 //! - `ffmpeg.exe`  merges video + audio and converts to MP3/M4A
 //! - `qjs.exe`     a tiny JavaScript runtime yt-dlp needs for YouTube
 
+pub mod bridge;
+
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -39,6 +41,25 @@ struct AppState {
     cancelled: Mutex<HashSet<String>>,
     /// Prepared engine, cached after the first successful check.
     engine: Mutex<Option<Engine>>,
+    /// A video the browser extension sent before the window was ready.
+    pending_external: Mutex<Option<Value>>,
+}
+
+const EXTERNAL_EVENT: &str = "keepsy://external";
+
+/// Extra HTTP headers (Referer, User-Agent…) the extension saw for a video on an unknown site.
+fn add_headers(cmd: &mut Command, headers: &Option<HashMap<String, String>>) {
+    let Some(h) = headers else { return };
+    for (k, v) in h {
+        let k = k.trim();
+        let v = v.trim();
+        let safe = !k.is_empty()
+            && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            && !v.contains(['\r', '\n']);
+        if safe {
+            cmd.arg("--add-header").arg(format!("{k}:{v}"));
+        }
+    }
 }
 
 fn bundled_bin_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -216,16 +237,20 @@ fn summarize(v: &Value) -> Value {
                 _ => None,
             })
     };
+    // Known to have / lack a stream: "none" means definitely absent. Direct files from
+    // unknown sites often report no codec at all; treat those as "probably has it".
     let has = |f: &Value, key: &str| {
         f.get(key)
             .and_then(|c| c.as_str())
             .map(|c| c != "none")
             .unwrap_or(false)
     };
+    let lacks = |f: &Value, key: &str| f.get(key).and_then(|c| c.as_str()) == Some("none");
+    let maybe_video = |f: &Value| !lacks(f, "vcodec");
 
     let mut audio_size: Option<f64> = None;
     for f in &formats {
-        if has(f, "acodec") && !has(f, "vcodec") {
+        if has(f, "acodec") && lacks(f, "vcodec") {
             if let Some(s) = size_of(f) {
                 audio_size = Some(audio_size.map_or(s, |a: f64| a.max(s)));
             }
@@ -234,7 +259,7 @@ fn summarize(v: &Value) -> Value {
 
     let mut by_height: HashMap<u64, f64> = HashMap::new();
     for f in &formats {
-        if !has(f, "vcodec") {
+        if !maybe_video(f) {
             continue;
         }
         let Some(h) = f.get("height").and_then(|h| h.as_u64()) else { continue };
@@ -242,7 +267,7 @@ fn summarize(v: &Value) -> Value {
             continue;
         }
         let mut s = size_of(f).unwrap_or(0.0);
-        if !has(f, "acodec") {
+        if lacks(f, "acodec") {
             s += audio_size.unwrap_or(0.0);
         }
         let e = by_height.entry(h).or_insert(0.0);
@@ -269,15 +294,22 @@ fn summarize(v: &Value) -> Value {
         "isLive": v.get("is_live").and_then(|l| l.as_bool()).unwrap_or(false),
         "heights": heights,
         "audioSize": audio_size,
-        "hasVideo": formats.iter().any(|f| has(f, "vcodec")) || formats.is_empty(),
+        "hasVideo": formats.iter().any(|f| maybe_video(f)) || formats.is_empty(),
     })
 }
 
 #[tauri::command]
-async fn fetch_info(app: AppHandle, state: State<'_, AppState>, url: String) -> Result<Value, String> {
+async fn fetch_info(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    headers: Option<HashMap<String, String>>,
+) -> Result<Value, String> {
     let e = engine(&app, &state)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let out = ytdlp_command(&e)
+        let mut cmd = ytdlp_command(&e);
+        add_headers(&mut cmd, &headers);
+        let out = cmd
             .args(["-J", "--no-playlist", "--flat-playlist", "--"])
             .arg(&url)
             .stdin(Stdio::null())
@@ -309,6 +341,23 @@ struct DownloadRequest {
     audio_format: Option<String>,
     out_dir: String,
     playlist: bool,
+    /// Extra HTTP headers for videos found by the browser extension
+    headers: Option<HashMap<String, String>>,
+    /// File name to use instead of the site's title (for direct video links)
+    title: Option<String>,
+}
+
+/// Makes a page title safe to use inside a yt-dlp output template.
+fn template_safe_title(t: &str) -> String {
+    let cleaned: String = t
+        .chars()
+        .map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let cut: String = cleaned.chars().take(120).collect();
+    cut.trim_end_matches(['.', ' ']).replace('%', "%%")
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -404,13 +453,19 @@ async fn start_download(app: AppHandle, state: State<'_, AppState>, req: Downloa
         .arg("-P")
         .arg(&req.out_dir);
 
-    let name = "%(title).150B [%(id)s].%(ext)s";
+    let custom = req.title.as_deref().map(template_safe_title).filter(|t| !t.is_empty());
+    let name = match &custom {
+        // The id keeps two videos from the same page from overwriting each other.
+        Some(t) => format!("{t} [%(id).40B].%(ext)s"),
+        None => "%(title).150B [%(id)s].%(ext)s".to_string(),
+    };
+    add_headers(&mut cmd, &req.headers);
     if req.playlist {
         cmd.arg("--yes-playlist")
             .arg("-o")
             .arg(format!("%(playlist_title,playlist_id|Playlist).100B/%(playlist_index)03d - {name}"));
     } else {
-        cmd.arg("--no-playlist").arg("-o").arg(name);
+        cmd.arg("--no-playlist").arg("-o").arg(&name);
     }
 
     if req.mode == "audio" {
@@ -539,17 +594,30 @@ fn path_exists(path: String) -> bool {
     Path::new(&path).exists()
 }
 
+/// Returns (once) a video the extension sent while Keepsy was starting.
+#[tauri::command]
+fn take_pending_external(state: State<'_, AppState>) -> Option<Value> {
+    state.pending_external.lock().unwrap().take()
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
 // ---------------------------------------------------------------- app
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(req) = bridge::request_from_args(&args) {
+                let _ = app.emit(EXTERNAL_EVENT, req);
             }
+            show_main_window(app);
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -559,9 +627,18 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .setup(|app| {
-            // Prepare the engine copy in the background so the first fetch is fast.
+            // Started by the extension with a video? Keep it for the UI.
+            let args: Vec<String> = std::env::args().collect();
+            if let Some(req) = bridge::request_from_args(&args) {
+                *app.state::<AppState>().pending_external.lock().unwrap() = Some(req);
+            }
+            // Prepare the engine copy and the browser bridge in the background.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
+                // Bridge first: it's instant, and the extension may be waiting for it.
+                if let Ok(dir) = handle.path().app_local_data_dir() {
+                    let _ = bridge::register(dir);
+                }
                 let state = handle.state::<AppState>();
                 let _ = engine(&handle, &state);
             });
@@ -573,7 +650,8 @@ pub fn run() {
             cancel_download,
             engine_version,
             update_engine,
-            path_exists
+            path_exists,
+            take_pending_external
         ])
         .run(tauri::generate_context!())
         .expect("error while running Keepsy");

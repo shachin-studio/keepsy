@@ -8,10 +8,10 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 
-import { api, errorText, type MediaInfo, type ProgressEvent } from "./lib/api";
+import { api, errorText, type ExternalRequest, type MediaInfo, type ProgressEvent } from "./lib/api";
 import { looksLikeUrl, uid } from "./lib/format";
 import { usePersistent, usePersistentList } from "./lib/storage";
-import { defaultSettings, isActive, type Job, type Settings, type View } from "./types";
+import { defaultSettings, isActive, type Job, type Settings, type SourceContext, type View } from "./types";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { HomeView } from "./views/HomeView";
@@ -30,6 +30,7 @@ export default function App() {
   const [engineVersion, setEngineVersion] = useState("");
   const [update, setUpdate] = useState<Update | null>(null);
   const [installing, setInstalling] = useState(false);
+  const [external, setExternal] = useState<{ req: ExternalRequest; n: number } | null>(null);
   const lastClip = useRef<string>("");
   const jobsRef = useRef(jobs);
   jobsRef.current = jobs;
@@ -75,6 +76,22 @@ export default function App() {
         .then((u) => u && setUpdate(u))
         .catch(() => {});
     }
+  }, []);
+
+  // ---------- videos sent by the browser extension
+  useEffect(() => {
+    const take = (req: ExternalRequest) => {
+      setView("home");
+      setExternal({ req, n: Date.now() });
+    };
+    api
+      .takePendingExternal()
+      .then((r) => r && take(r))
+      .catch(() => {});
+    const off = api.onExternal(take);
+    return () => {
+      off.then((u) => u());
+    };
   }, []);
 
   // ---------- clipboard watch
@@ -164,6 +181,8 @@ export default function App() {
           audioFormat: j.mode === "audio" ? j.audioFormat : null,
           outDir: j.outDir,
           playlist: j.playlist,
+          headers: j.headers ?? null,
+          title: j.titleOverride ?? null,
         })
         .catch((err) =>
           setJobs((list) => list.map((x) => (x.id === j.id ? { ...x, status: "error", message: errorText(err) } : x))),
@@ -177,10 +196,14 @@ export default function App() {
     return typeof d === "string" ? d : null;
   }, []);
 
-  const addDownload = (url: string, info: MediaInfo, c: DownloadChoice) => {
+  const addDownload = (ctx: SourceContext, info: MediaInfo, c: DownloadChoice) => {
     const job: Job = {
       id: uid(),
-      url: info.webpageUrl || url,
+      // Direct video links need their headers, so keep exactly the URL that was checked.
+      url: ctx.headers ? ctx.url : info.webpageUrl || ctx.url,
+      headers: ctx.headers ?? null,
+      titleOverride: ctx.titleOverride ?? null,
+      fromBrowser: ctx.fromBrowser,
       title: info.title || "Untitled",
       thumbnail: info.thumbnail,
       uploader: info.uploader,
@@ -268,6 +291,7 @@ export default function App() {
               fetchInfo={api.fetchInfo}
               onPickFolder={pickFolder}
               onDownload={addDownload}
+              external={external}
               onCancel={cancel}
               onRetry={retry}
               onRemove={removeJob}

@@ -31,6 +31,19 @@
 - Library of everything you downloaded, with search
 - Dark and light themes that follow Windows
 - Updates itself, and keeps its download engine fresh every week
+- **New in 2.0 — Keepsy for Chrome/Edge:** a Download button on videos playing in your browser, plus a list of every video file and stream (MP4, HLS, DASH) the page loads. Not available on YouTube.
+
+## Browser extension
+
+The extension lives in [`extension/`](extension). It finds videos in the page and hands them to the Keepsy app
+through Chrome's [native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging);
+the app does the actual download. Keepsy registers itself for Chrome, Edge, Brave and Chromium every time it starts
+(per-user registry keys, removed again on uninstall).
+
+To try it: install Keepsy 2.0+, open it once, then load `extension/` (or the unzipped `Keepsy-Extension.zip` from a release)
+with **Load unpacked** on `chrome://extensions` in Developer mode.
+
+Store builds get a different extension ID. Add it to `ALLOWED_EXTENSION_IDS` in `src-tauri/src/bridge.rs` before releasing.
 
 ## Install
 

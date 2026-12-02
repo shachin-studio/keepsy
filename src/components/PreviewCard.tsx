@@ -37,7 +37,7 @@ export function PreviewCard({ info, settings, onPickFolder, onDownload, onClose 
     });
   }, [info]);
 
-  const audioOnly = info.kind === "video" && (!info.hasVideo || heights.length === 0);
+  const audioOnly = info.kind === "video" && !info.hasVideo;
   const [mode, setMode] = useState<Mode>(audioOnly ? "audio" : settings.mode);
   const initialQ: Quality =
     settings.quality === "best" ? "best" : heights.find((h) => h.height <= (settings.quality as number))?.height ?? "best";

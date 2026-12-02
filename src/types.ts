@@ -60,6 +60,18 @@ export interface Job {
   message?: string;
   createdAt: number;
   finishedAt?: number;
+  /** For videos found by the browser extension on sites yt-dlp doesn't know */
+  headers?: Record<string, string> | null;
+  titleOverride?: string | null;
+  fromBrowser?: boolean;
+}
+
+/** What a preview needs to start a download, beyond the user's choices. */
+export interface SourceContext {
+  url: string;
+  headers?: Record<string, string> | null;
+  titleOverride?: string | null;
+  fromBrowser?: boolean;
 }
 
 export const ACTIVE: JobStatus[] = ["starting", "downloading", "finishing", "processing"];

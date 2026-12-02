@@ -56,3 +56,11 @@ jobs:
           $exe = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           Copy-Item $exe.FullName Keepsy-Setup.exe
           gh release upload "${{ github.ref_name }}" Keepsy-Setup.exe --clobber
+
+      - name: Add the browser extension (Keepsy-Extension.zip)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          Compress-Archive -Path extension/* -DestinationPath Keepsy-Extension.zip -Force
+          gh release upload "${{ github.ref_name }}" Keepsy-Extension.zip --clobber

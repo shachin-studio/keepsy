@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Folder, LoaderCircle, Monitor, Moon, RefreshCw, Sun, Heart, ExternalLink } from "lucide-react";
+import { Folder, LoaderCircle, Monitor, Moon, RefreshCw, Sun, Heart, ExternalLink, Puzzle } from "lucide-react";
 import type { Settings, Theme, Quality } from "../types";
 import { Button, Segmented, Switch } from "../components/ui";
 import { LogoMark } from "../components/Logo";
@@ -126,6 +126,18 @@ export function SettingsView({ settings, setSettings, onPickFolder, engineVersio
           </Row>
           <Row title="Notify when a download finishes">
             <Switch label="Notifications" checked={settings.notify} onChange={(v) => set("notify", v)} />
+          </Row>
+        </Card>
+
+        <Card title="Browser extension">
+          <Row
+            title="Keepsy for Chrome and Edge"
+            desc="Adds a Download button to videos playing in your browser and sends them here. Works on most sites, except YouTube."
+          >
+            <Button size="sm" onClick={() => openLink("https://shachin-studio.github.io/keepsy/#extension")}>
+              <Puzzle size={14} />
+              Get the extension
+            </Button>
           </Row>
         </Card>
 
