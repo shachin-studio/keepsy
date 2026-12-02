@@ -30,6 +30,8 @@ jobs:
 
       - name: Fetch yt-dlp, FFmpeg and QuickJS
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./scripts/fetch-binaries.ps1
 
       - name: Build and publish

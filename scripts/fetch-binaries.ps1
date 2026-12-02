@@ -11,8 +11,20 @@ $root = Split-Path -Parent $PSScriptRoot
 $bin = Join-Path $root 'src-tauri\resources\bin'
 New-Item -ItemType Directory -Force $bin | Out-Null
 
-$FfmpegZip = 'ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip'
-$FfmpegUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$FfmpegZip"
+# BtbN replaces old FFmpeg release branches over time, so look up the newest
+# "nX.Y ... lgpl-shared" build instead of hard-coding one.
+function Get-FfmpegUrl {
+    $headers = @{ 'User-Agent' = 'keepsy-build' }
+    if ($env:GITHUB_TOKEN) { $headers.Authorization = "Bearer $env:GITHUB_TOKEN" }
+    $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest' -Headers $headers
+    $asset = $rel.assets |
+        Where-Object { $_.name -match '^ffmpeg-n(\d+)\.(\d+)-latest-win64-lgpl-shared-[\d.]+\.zip$' } |
+        Sort-Object { [int]($_.name -replace '^ffmpeg-n(\d+)\.(\d+).*$', '$1') }, { [int]($_.name -replace '^ffmpeg-n(\d+)\.(\d+).*$', '$2') } |
+        Select-Object -Last 1
+    if (-not $asset) { throw 'No LGPL shared FFmpeg build found in BtbN/FFmpeg-Builds.' }
+    Write-Host "Using $($asset.name)"
+    return $asset.browser_download_url
+}
 $YtDlpUrl = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe'
 $QjsUrl = 'https://github.com/quickjs-ng/quickjs/releases/latest/download/qjs-windows-x86_64.exe'
 
@@ -33,7 +45,7 @@ if (-not (Test-Path "$bin\ffmpeg.exe") -or $args -contains '-Force') {
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("keepsy-ffmpeg-" + [guid]::NewGuid())
     New-Item -ItemType Directory $tmp | Out-Null
     try {
-        Get-File $FfmpegUrl "$tmp\ffmpeg.zip"
+        Get-File (Get-FfmpegUrl) "$tmp\ffmpeg.zip"
         Expand-Archive "$tmp\ffmpeg.zip" -DestinationPath $tmp
         $ffbin = Get-ChildItem $tmp -Recurse -Directory -Filter bin | Select-Object -First 1
         Copy-Item "$($ffbin.FullName)\ffmpeg.exe", "$($ffbin.FullName)\ffprobe.exe" $bin
