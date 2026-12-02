@@ -22,11 +22,14 @@ function statusLine(j: Job): string {
       return "Getting ready…";
     case "downloading": {
       const what = j.mode === "video" && j.stage === "audio" ? "Audio " : "";
+      // yt-dlp's own estimate is far off for streams; size left ÷ current speed is reliable.
+      const eta =
+        j.total && j.downloaded != null && j.speed && j.speed > 0 ? Math.max(0, (j.total - j.downloaded) / j.speed) : j.eta;
       const parts = [
         j.percent != null ? `${what}${Math.floor(j.percent)}%` : `${what}Downloading`,
         j.total ? `${formatBytes(j.downloaded)} of ${formatBytes(j.total)}` : "",
         formatSpeed(j.speed),
-        formatEta(j.eta),
+        formatEta(eta),
       ].filter(Boolean);
       return items + parts.join(" · ");
     }

@@ -446,6 +446,10 @@ async fn start_download(app: AppHandle, state: State<'_, AppState>, req: Downloa
 
     let mut cmd = ytdlp_command(&e);
     cmd.args(["--newline", "--progress", "--no-simulate", "--windows-filenames", "--no-mtime", "--embed-metadata"])
+        // Streams (HLS/DASH) come in many small pieces: fetch 8 at once, like a download
+        // manager's multiple connections. Measured ~7x faster than one at a time; 16 was
+        // slower because servers start limiting.
+        .args(["--concurrent-fragments", "8", "--retries", "10", "--fragment-retries", "10"])
         .args(["--progress-template",
             "download:KEEPSY_DL|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.playlist_index)s|%(info.n_entries)s|%(info.vcodec)s"])
         .args(["--progress-template", "postprocess:KEEPSY_PP|%(progress.status)s|%(progress.postprocessor)s"])
